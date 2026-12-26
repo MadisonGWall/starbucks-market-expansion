@@ -1,0 +1,721 @@
+---
+title: "Back to Basics"
+subtitle: "How Starbucks Can Regain Their Competitive Advantage"
+format:
+  html:
+    theme:
+      - coffee.scss
+    embed-resources: true
+    toc: true
+    toc-location: right
+    code-tools:
+      source: true
+    message: false
+    warning: false
+    echo: false
+bibliography: references.bib
+---
+
+## Introduction
+
+```{r}
+#| label: 1-load-packages-data
+#| warning: false
+#| message: false
+library(tidyverse)
+library(tidymodels)
+library(patchwork)
+library(janitor)
+library(usmap)
+library(sf)
+library(readxl)
+library(scales)
+theme_set(theme_minimal())
+library(knitr)
+library(AER)
+
+starbucks <- read_csv(here::here("data", "processed", "starbucks_clean.csv"))
+dunkin <- read_csv(here::here("data", "processed", "dunkin_clean.csv"))
+```
+
+```{r}
+#| label: 2-fix-geocoding
+#| message: false
+# Google geocoding results can't be redistributed, so they are not in the repo.
+# Without them, the 637 stores they locate keep their addresses but are not
+# drawn on the maps, and county counts are read from a saved aggregate.
+google_geocode_path <- here::here("data", "private", "dunkin_google_geocode.csv")
+has_google_geocode <- file.exists(google_geocode_path)
+
+if (has_google_geocode) {
+  sheets_dunkin_geocode <- read_csv(google_geocode_path) |>
+    rename(
+      name = `...2`
+    ) |>
+    clean_names() |>
+    rename(
+      lat = latitude,
+      long = longitude
+    )
+} else {
+  sheets_dunkin_geocode <- NULL
+}
+
+census_dunkin_geocode <- read_csv(here::here("data", "raw", "dunkin_census_geocode.csv")) |>
+  clean_names() |>
+  separate_wider_delim(
+    coordinates,
+    names = c("long", "lat"),
+    delim = ","
+  ) |>
+  rename(
+    name = address
+  ) |>
+  mutate(
+    row_id = as.numeric(row_id),
+    lat = as.numeric(lat),
+    long = as.numeric(long)
+  ) |>
+  filter(!is.na(lat)) |>
+  relocate(
+    long,
+    .after = lat
+  )
+
+dunkin_geocode <- bind_rows(census_dunkin_geocode, sheets_dunkin_geocode) |>
+  arrange(row_id) |>
+  mutate(
+    name = str_replace(
+      name,
+      "641 Norwich, New London Tpk, Montville, CT, 6353",
+      "641 Norwich New London Tpk, Montville, CT, 6353"
+    ),
+    name = str_replace(
+      name,
+      "O'Hare Airport, Terminal 5 Departures, Chicago, IL, 60666",
+      "O'Hare Airport Terminal 5 Departures, Chicago, IL, 60666"
+    ),
+    name = str_replace(
+      name,
+      "1245 Lakewood Rd, Rt 166, Toms River, NJ, 8753",
+      "1245 Lakewood Rd Rt 166, Toms River, NJ, 8753"
+    ),
+    name = str_replace(
+      name,
+      "2420 New York Ave, NE, Washington, DC, 20002",
+      "2420 New York Ave NE, Washington, DC, 20002"
+    )
+  ) |>
+  separate_wider_delim(
+    name,
+    delim = ", ",
+    names = c("address_line_1", "city", "state", "zip")
+  ) |>
+  mutate(
+    zip = as.numeric(zip),
+    type = "Dunkin"
+  )
+dunkin <- dunkin |>
+  filter(!is.na(lat)) |>
+  bind_rows(
+    dunkin_geocode,
+    dunkin |> filter(is.na(lat), !row_id %in% dunkin_geocode$row_id)
+  ) |>
+  arrange(row_id)
+```
+
+```{r}
+#| label: 3-all-stores
+starbucks <- starbucks |>
+  rename(
+    row_id = id,
+    zip = postal_code
+  ) |>
+  mutate(
+    zip = as.numeric(zip)
+  )
+
+all_shops <- dunkin |>
+  full_join(starbucks)
+
+all_shops_sf <- st_as_sf(
+  all_shops |> filter(!is.na(lat)),
+  coords = c("long", "lat"),  # x = long, y = lat
+  crs = 4326
+) |>
+  st_transform(2163)
+```
+
+```{r}
+#| label: 4-make-state-df-map
+# make map
+states <- plot_usmap("states")
+state_df <- usmap::us_map()
+
+# Now let's find the coordinates for all Dunkin stores, when projected onto the same as our basemap usmap. So take projection from 4326 to 2163
+
+# make dunkin coordinates
+dunkin_sf <- st_as_sf(
+  dunkin |> filter(!is.na(lat)),
+  coords = c("long", "lat"),  # x = long, y = lat
+  crs = 4326
+) |>
+  st_transform(2163)
+dunkin_coords <- st_coordinates(dunkin_sf)
+dunkin_xy <- dunkin_sf |>
+  mutate(
+    x = dunkin_coords[,1],
+    y = dunkin_coords[,2]
+  ) |>
+  st_drop_geometry()
+
+# make starbucks coordiantes
+starbucks_sf <- st_as_sf(
+  starbucks,
+  coords = c("long", "lat"),  # x = long, y = lat
+  crs = 4326
+) |>
+  st_transform(2163)
+starbucks_coords <- st_coordinates(starbucks_sf)
+starbucks_xy <- starbucks_sf |>
+  mutate(
+    x = starbucks_coords[,1],
+    y = starbucks_coords[,2]
+  ) |>
+  st_drop_geometry()
+```
+
+Starbucks leads the coﬀee industry in the United States but Dunkin’ remains a close competitor [@nrn]. As we can see in @fig-num-stores, Starbucks has 61% more stores then Dunkin' as of 2022.
+
+```{r}
+#| label: fig-num-stores
+#| fig-width: 2.8
+#| fig-height: 4.9
+#| fig-align: center
+#| fig.cap: "Total number of stores for Starbucks and Dunkin' in the United States as of 2022."
+n_starbucks <- 14844
+n_dunkin <- 9238
+pct_more <- (n_starbucks - n_dunkin) / n_dunkin * 100
+
+ggplot(all_shops, aes(x = type, fill = type)) +
+  geom_bar() +
+  geom_text(stat = "count",
+            aes(label = scales::comma(after_stat(count))),
+            vjust = -1.2) +
+  scale_y_continuous(limits = c(0,20000), labels = label_comma()) +
+  theme(
+    plot.background = element_rect(fill = "#F9F7EE", color = NA),
+    axis.text.x = element_text(face = "bold", size = 10, margin = margin(t = -10, color = "#030303")),
+    legend.position = "none",
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank(),
+    axis.text.y = element_blank(),
+    plot.title = element_text(color = "#533434", face = "bold", hjust = 0.5, margin = margin(t = 5))
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Dunkin" = "#BA5914",
+      "Starbucks" = "darkgreen"
+    )
+  ) +
+  labs(
+    title = "Number of total stores",
+    y = "",
+    x = ""
+  ) +
+  annotate(
+    "curve",
+    x = 1, y = n_dunkin * 1.2,
+    xend = 1.72, yend = 15800,
+    arrow = arrow(length = unit(0.25, "cm"), type = "closed"),
+    linewidth = 1,
+    curvature = -0.38,
+    color = "#533434"
+  ) +
+  annotate(
+    "text",
+    x = 1,
+    y = 17000,
+    label = paste0("Starbucks has\n", round(pct_more, 0), "% more stores"),
+    fontface = "bold",
+    size = 4.1,
+    color = "#533434"
+  )
+```
+
+```{r}
+#| label: 6-create-regions
+west <- c("WA", "OR", "CA","NV", "ID", "MT", "WY", "UT", "AZ", "CO", "NM")
+midwest <- c("ND", "SD", "NE", "KS", "MN", "IA", "MO", "WI", "IL", "IN", "OH", "MI")
+new_england <- c("PA", "NJ", "NY", "CT", "RI", "MA", "NH", "VT", "ME")
+south <- c("TX", "OK", "AR", "LA", "MS", "AL", "TN", "GA", "FL", "KY", "SC", "NC", "VA", "WV", "MD", "DE")
+
+regions_df <- bind_rows(
+  tibble(state = west,       region = "West"),
+  tibble(state = midwest,    region = "Midwest"),
+  tibble(state = new_england, region = "Northeast"),
+  tibble(state = south,      region = "South")
+) |>
+  mutate(
+    state_full = state.name[match(state, state.abb)]
+  ) |>
+  rename(
+    abb = state,
+  ) |>
+  relocate(
+    abb,
+    .after = state_full
+  ) |>
+  relocate(
+    region,
+    .after = abb
+  )
+```
+
+The coﬀee shop industry in the United States is rapidly growing [@statista]. Despite this, Starbucks has seen negative sales and slowing store growth [@nrn]. This could be due to **increasing competition** from small and medium sized chains and **changes in consumer behaviors**. Lately, there's been a shift to shorter visits to Starbucks as mobile ordering has become popular. Most Starbucks visits are now under 10 minutes and this could potentially decrease store sales since Starbucks loses out on purchases that come from from lingering at a coffee shop [@placer]. It's important to note that the length of visits have actually increased at smaller chains [@placer].
+
+As a result, Starbucks CEO Brian Niccol, launched their "Back to Basics" strategy which aims to go back to what made Starbucks a powerhouse, by refocusing on their premium environment, community, and target market.
+
+**My analysis aims to help Starbucks refocus their “Back to Basics” strategy by identifying their target market and underserved markets.**
+
+> My first research question is, "What are the characteristics of a Starbucks-dominant market?".
+>
+> Then I'll identify opportunities for expansion, by investigating, "what markets are underserved by Starbucks?"
+
+## Methodology
+
+To perform my analysis, I'll use store location data for Starbucks [@starbucks_stores] and Dunkin’ [@dunkin_stores] from Kaggle and market characteristic data on the county level from the American Community Survey [@acs_22]. [^1]
+
+[^1]: I used the following tables at the county level from the American Community Survey: B01003_001E, B01001, B19013, B01003, B15003, B11003, B08301, and B01003.
+
+To address my first research question, I'll perform spatial exploratory data analysis to see **where Starbucks dominates**. I'll create visualizations and calculate summary statistics to identify county-level market characteristics.
+
+Then for my second question, I'll create a generalized linear model fit on market characteristics to predict the number of Starbucks stores per 1,000 people. By finding the largest residuals (difference between actual and predicted number of stores), I can identify markets for future expansion.
+
+## Data Wrangling
+I created two dataframes to perform my analysis.
+The `all_shops` dataframe has 24,084 stores and 9 variables. Each row is an individual Starbucks or Dunkin' store which is stored under the variable `type`, I also have the corresponding city, state, zipcode, latitude, and longitude for each store.  The second dataframe `estimates` has 426 counties with 10 or more combined Starbucks and Dunkin' stores. These are potential markets for expansion. `estimates` has 25 variables with market characteristics on the county level from the American Community Survey.
+
+To clean my data, I narrowed Starbucks stores to include only United States stores and confirmed that each row was a distinct store with latitude and longitude coordinates. For Dunkin' stores, I realized that about half of the store geographic information was missing, so I gecoded the missing coordinates first through the U.S. Census Bureau website. I noticed some stores we're still missing, so I ran those stores thorugh the Google Maps API to geocode the points. Two stores still had missing geocoded points, but those were still included in the analysis, since it had other geographic information.
+
+Then I joined this data back into our initial dataframe to replace the missing coordinates.
+
+## Market Characteristics - Spatial Data Analysis
+> What are the characteristics of a Starbucks-dominant market?
+
+To first determine where Starbucks stores are predominatly located compared to their largest competitor, I created a map with all the store locations. We can see that Starbucks had a wider spread of stores across the United States and is concentrated in the West and South while Dunkin' is concentrated in the Northeast (@fig-starbucks-vs-dunkin-map). Dunkin' has little presence in the South (@fig-starbucks-vs-dunkin-map).
+
+```{r}
+#| label: 7-starbucks-stores-map
+map_starbucks <- plot_usmap("states", exclude = c("HI", "AK"), fill = NA, size = 1.4) +
+  geom_point(data = starbucks_xy, aes(x = x, y = y),
+             color = "darkgreen", size = 0.7, alpha = 0.09) +
+  labs(title = "Starbucks") +
+  theme(
+    plot.title = element_text(face = "bold", hjust = 0.5, color = "darkgreen"),
+    plot.background = element_rect(fill = "#F9F7EE", color = NA),
+    plot.margin = margin(t = 40, r = 40, b = 40, l = 40),
+    axis.ticks.length = unit(0, "pt")
+  )
+```
+
+```{r}
+#| label: 8-dunkin-stores-map
+map_dunkin <- plot_usmap("states", exclude = c("HI", "AK"), fill = NA, size = 1.4) +
+  geom_point(data = dunkin_xy, aes(x = x, y = y),
+             color = "#BA5914", size = 0.7, alpha = 0.09) +
+  labs(title = "Dunkin'") +
+  theme(
+    plot.title = element_text(face = "bold", hjust = 0.5, color = "#BA5914"),
+    plot.background = element_rect(fill = "#F9F7EE", color = NA),
+    plot.margin = margin(t = 40, r = 40, b = 40, l = 40),
+    axis.ticks.length = unit(0, "pt")
+  )
+```
+
+```{r}
+#| label: fig-starbucks-vs-dunkin-map
+#| fig-width: 5
+#| fig-height: 3
+#| fig-cap: "Distribution of Starbucks and Dunkin' locations across the United States. Starbucks is represented with greeen dots and Dunkin' is represented with orange dots."
+map_starbucks + map_dunkin +
+  plot_annotation(
+    title = "Distribution of Stores Across the U.S.",
+    theme = theme(
+      plot.title = element_text(face = "bold", hjust = 0.5, margin = margin(t = 20)),
+      plot.margin = margin(t = 10, r = 10, b = 10, l = 10),
+      plot.background = element_rect(fill = "#F9F7EE", color = NA),
+      panel.background = element_rect(fill = "#F9F7EE", color = NA),
+    )
+  )
+```
+
+To better understand which markets (counties) are being dominated by Starbucks, I categorized counties with greater than 60% market share of Starbucks stores as "Starbucks county", counties with between 40% and 60% inclusive as "Battleground" because there's tough competition between the two brands, and counties with less than 40% market share of Starbucks stores as "Dunkin' county".
+
+Then I created a summary table to display the typical characteristics of these three types of markets where I found the average of these variables (@tbl-2-create-estimates). 
+
+Based on this table and bar plot of market dominance, I found that  **Starbucks counties** tend to be concentrated in the West and South, with younger, working-age adults who primarily drive. These areas tend to have higher rates of families. While, **Battleground counties** were concentrated in the South and tend to be a bit older than the typical Starbucks county with fewer families. These counties had “middle statistics” with a profile that was between the typical Dunkin' county and typical Starbucks county. 
+
+A great sign for Starbucks is that they dominated more counties their biggest competitor with 239 counties compared to 114 counties (@tbl-2-create-estimates). The fact that Battleground counties are predominantly South is also a great sign for Starbucks because even though Dunkin' has presence there, Starbucks has an even greater dominance in the region (@fig-market-dominance-plot). This shows the South would be a great area of expansion for Starbucks since they dominate the region and there's a larger potential of Battleground markets.
+
+I found that percentage of higher education was pretty similar among the three types (@tbl-2-create-estimates). Dunkin' counties tended to have higher median household income than Starbucks counties (@tbl-2-create-estimates). This could be a reflection of Dunkin's dominance in the Northeast but since Starbucks is concentrated in Calfornia which also tends to have higher income, this may be a factor to consider when selecting markets for new stores.
+
+```{r}
+#| label: 10-create-all-shops-county-county-level-stats
+counties <- readRDS(here::here("data", "processed", "counties_2022.rds"))
+state.abb_filtered <- state.abb[!state.abb %in% c("AK", "HI")]
+
+all_shops_sf <- all_shops_sf |>
+  st_transform(st_crs(counties))
+
+all_shops_county <- st_join(all_shops_sf, counties["GEOID"], join = st_within)
+
+all_shops_county <- all_shops_county |>
+  left_join(regions_df, join_by(state == abb)) |>
+  relocate(state_full, .after = state) |>
+  relocate(region, .after = state_full) |>
+  select(-country_code)
+
+county_level_stats <- all_shops_county |>
+  group_by(GEOID, state, region) |>
+  summarize(
+    n_dunkin = sum(type == "Dunkin"),
+    n_starbucks = sum(type == "Starbucks"),
+    total = n_starbucks + n_dunkin
+  ) |>
+  ungroup() |>
+  clean_names() |>
+  st_drop_geometry() |>
+  rename(
+    abb = state
+  )
+
+county_counts_path <- here::here("data", "processed", "county_store_counts.csv")
+if (has_google_geocode) {
+  write_csv(county_level_stats, county_counts_path)
+} else {
+  county_level_stats <- read_csv(
+    county_counts_path,
+    col_types = cols(geoid = col_character())
+  )
+}
+```
+
+```{r}
+#| label: 1-load-estimates-data
+age <- readRDS(here::here("data", "processed", "age_2022.rds"))
+median_hh_income <- readRDS(here::here("data", "processed", "median_hh_2022.rds"))
+total_pop <- readRDS(here::here("data", "processed", "total_pop_2022.rds"))
+higher_ed <- readRDS(here::here("data", "processed", "higher_ed_2022.rds"))
+family_households <- readRDS(here::here("data", "processed", "family_households_2022.rds"))
+transport <- readRDS(here::here("data", "processed", "transport_2022.rds"))
+rural_urban <-readRDS(here::here("data", "processed", "rural_urban_2023.rds"))
+```
+
+```{r}
+#| label: tbl-2-create-estimates
+#| tbl-cap: "Average statistics for the three market types."
+#| tbl-cap-location: bottom
+estimates <- total_pop |>
+  left_join(median_hh_income) |>
+  left_join(age) |>
+  left_join(higher_ed) |>
+  left_join(family_households) |>
+  left_join(transport) |>
+  clean_names() |>
+  separate_wider_delim(
+    name,
+    names = c("county", "state"),
+    delim = ", "
+  ) |>
+  mutate(
+    per_age_18_29 = round((age_18_29/total_pop), 2),
+    per_age_30_44 = round((age_30_44/total_pop), 2),
+    per_age_45_66 = round((age_45_66/total_pop), 2),
+  ) |>
+  left_join(rural_urban) |>
+  left_join(county_level_stats) |>
+  mutate(
+    n_dunkin = replace_na(n_dunkin, 0),
+    n_starbucks = replace_na(n_starbucks, 0),
+    total = replace_na(total, 0)
+  ) |>
+  select(-abb, -region) |>
+  left_join(regions_df, join_by(state == state_full)) |>
+  filter(total >= 10) |> # Went down to 426 counties
+  mutate(
+    per_dunkin = n_dunkin/total,
+    per_starbucks = n_starbucks/total,
+    market = case_when(
+      per_dunkin > 0.6 ~ "Dunkin County",
+      per_starbucks > 0.6 ~ "Starbucks County",
+      per_dunkin >= 0.4 & per_dunkin <= 0.6 ~ "Battleground"
+    )
+  ) |>
+  rename(
+    per_families = per_parents
+  ) |> # remove raw counts
+  select(-age_18_29, -age_30_44, -age_45_66, -total_higher_ed, -no_higher_ed,
+         -total_pop_over_25, -per_no_higher_ed, -total_households, 
+         -total_married_couple_kids, -total_married_couple_no_kids,
+         -total_single_kids, -total_single_no_kids, -per_not_parents) |>
+  mutate(
+    per_drive_scaled = per_drive * 100,
+    per_higher_ed_scaled = per_higher_ed * 100,
+    per_families_scaled = per_families * 100,
+    per_age_18_29_scaled = per_age_18_29 * 100
+  )
+
+estimates |>
+  group_by(market) |>
+  summarize(
+    n = n(),
+    avg_median_hh = dollar(mean(median_hh), accuracy = 1),
+    mean_total_pop = comma(mean(total_pop), accuracy = 1),
+    mean_18_29 = percent(mean(per_age_18_29)),
+    mean_30_44 = percent(mean(per_age_30_44)),
+    mean_45_66 = percent(mean(per_age_45_66)),
+    avg_families = percent(mean(per_families)),
+    avg_higher_edu = percent(mean(per_higher_ed)),
+    per_drive = percent(mean(per_drive)),
+    avg_dunkin = round(mean(n_dunkin), 2),
+    avg_starbucks = round(mean(n_starbucks), 2)
+  ) |>
+  mutate(
+    region = case_when(
+      market == "Starbucks County" ~ "South",
+      market == "Dunkin County" ~ "Northeast",
+      market == "Battleground" ~ "South"
+    ),
+    market = case_when(
+      market == "Battleground" ~ "Battleground (73)",
+      market == "Dunkin County" ~ "Dunkin County (114)",
+      market == "Starbucks County" ~ "Starbucks County (239)"
+    )
+  ) |>
+  select(market, region, mean_18_29, mean_45_66, avg_families, avg_median_hh, per_drive, avg_higher_edu) |>
+  kable(col.names = c("Market", "Region", "18 to 29", "45 to 66", "Families", "Median Household Income", "Drive to Work", "Higher Education"),
+        align = c("l", "c", "c", "c", "c", "c", "c", "c", "c", "c"))
+```
+
+```{r}
+#| label: fig-market-dominance-plot
+#| fig-width: 6
+#| fig-height: 4
+#| fig-cap: "Market dominance by region. Counties with market share > 60% Starbucks were classified as Starbucks County. Counties with market share of Starbucks >= 40% and <= 60% were classified as Battleground. Counties with market share of Starbucks < 40% were classified as Dunkin County."
+estimates |>
+  mutate(
+    market = factor(market, levels = c("Battleground", "Dunkin County", "Starbucks County"))
+  ) |>
+  count(region, market) |>
+  ggplot(aes(y = region, x = n, fill = market)) +
+  geom_col(color = "#F9F7EE", linewidth = 0.6) +
+  scale_fill_manual(
+    breaks = c("Starbucks County", "Dunkin County", "Battleground"),
+    values = c(
+      "Dunkin County" = "#BA5914",
+      "Starbucks County" = "darkgreen",
+      "Battleground" = "#533434"
+    )
+  ) +
+  scale_x_continuous(labels = label_comma()) +
+  theme(
+    plot.background = element_rect(fill = "#F9F7EE", color = NA),
+    axis.text.y = element_text(face = "bold", size = 10, margin = margin(color = "#030303")),
+    legend.position = "top",
+    plot.title = element_text(color = "#533434", face = "bold", hjust = 0.5, margin = margin(t = 10))
+  ) +
+  labs(
+    x = "Number of counties",
+    title = "Market dominance by region",
+    caption = "",
+    y = "",
+    fill = ""
+  )
+```
+
+## Areas of Future Expansion - Generalized Linear Model Analysis
+> What markets are underserved by Starbucks?
+
+First, to identify underserved markets, I fit a generalized linear model (GLM) to predict the number of Starbucks stores per 1,000 people based on market characteristics (@tbl-glm-estimates). I decided to use a GLM based on a Poisson distribution since this is ideal for modeling count data since it uses a logarithmic function which ensures that the counts are not negative. 
+
+Since there could be large variation in total population of each county, I adjusted my function to use total population per 1,000 people as an exposure. 
+
+Based on my earlier analysis, I decided to include the following predictors: percentage of higher education (defined as Bachelor's degree and above), percentage of families, percentage of young people aged 18 to 29, percentage that drive to work, region, and the number of Dunkin' stores in the area (@tbl-glm-estimates). All percentages for predictors where inputed as a two digit number rather than as a decimal to make the model easier to interpret.
+
+I decided to use the count of Dunkin' stores because the amount of competition could impact the expected Starbucks presence. 
+
+I was curious if more Dunkin' stores would be associated with less Starbucks stores. For Dunkin' counts, I decided to use a log transformation to smooth the relationship and I added one Dunkin' store to handle zero values which are not possible in logarithmic functions. 
+
+My equation for my linear model is as follows:
+
+$$
+\log(\frac{\text{expected count}}{\text{total population in thousands}}) = \beta_0 + \beta_1X_1 + \beta_2X_2 + ..
+$$
+My GLM used the Midwest as the baseline so all coefficients are based off of this region. $\beta_0$ represents the intercept of the model, so the expected number of Starbucks stores per 1,000 people when all predictors are zero and its in the Midwest. 
+$\beta_1$ represents the coefficient for median household income (per \$10k), $\beta_2$ represents the coefficient for percentage of higher education, and so on for the rest of the predictors.
+
+```{r}
+#| label: 1-create-starbucks-glm-2
+#| message: false
+#| output: false
+starbucks_mod <- glm(
+  n_starbucks ~ I(median_hh / 10000) +
+    per_higher_ed_scaled +
+    per_families_scaled +
+    per_age_18_29_scaled +
+    per_drive_scaled +
+    region +
+    offset(log(total_pop/1000)) +
+    log(n_dunkin + 1),
+  data = estimates,
+  family = poisson(link = "log")
+)
+dispersiontest(starbucks_mod)
+```
+
+```{r}
+#| label: tbl-glm-estimates
+#| tbl-cap: "Generalized linear model based on Poisson distribution summary. The model predicts the expected number of Starbucks stores per 1,000 people based on market (county) characteristics"
+#| tbl-cap-location: bottom
+tidy_starbucks_mod <- tidy(starbucks_mod)
+
+tidy_starbucks_mod |>
+  mutate(
+    std.error = std.error |>
+      round(3) |>
+      format(scientific = FALSE),
+    multiplicative_effect = exp(estimate),
+    multiplicative_effect = multiplicative_effect |>
+      round(3) |>
+      format(scientific = FALSE),
+    estimate = estimate |>
+      round(3) |>
+      format(scientific = FALSE)
+  ) |>
+  relocate(multiplicative_effect, .after = estimate) |>
+  mutate(
+    multiplicative_effect = if_else(term == "(Intercept)", NA, multiplicative_effect),
+    statistic = statistic |>
+      round(3) |>
+      format(scientific = FALSE),
+    p.value = p.value |>
+      round(3) |>
+      format(scientific = FALSE)
+  ) |>
+  mutate(
+    term = case_when(
+      term == "(Intercept)" ~ "Intercept",
+      term == "I(median_hh/10000)" ~ "Median Household Income (per $10k)",
+      term == "per_higher_ed_scaled" ~ "% Higher Education",
+      term == "per_families_scaled" ~ "% Family Households",
+      term == "per_age_18_29_scaled" ~ "% Ages 18 to 19",
+      term == "per_drive_scaled" ~ "% Drive to work",
+      term == "regionNortheast" ~ "Region: Northeast",
+      term == "regionSouth" ~ "Region: South",
+      term == "regionWest" ~ "Region: West",
+      term == "log(n_dunkin + 1)" ~ "log(number of dunkins + 1)"
+    )
+  )|>
+  kable()
+```
+Some key interpretations that we can make from this model is that the predicted rate of Starbucks had a slight negative association with household income, for each +$10K in median household income, we expect ~1.7% fewer Starbucks per 1,000 people (@tbl-glm-estimates).
+
+One of our strongest predictors was higher education. For each +1% of population with higher education, we expect ~2.1% more Starbucks per 1,000 people (@tbl-glm-estimates).
+
+Both percentage of family households and percentage of young people had a slight positive impact on the rate of Starbucks stores. An increase by one percentage point, led us to expect ~0.5% more Starbucks per 1,000 people (@tbl-glm-estimates).
+
+Contrary, to what we had seen in the earlier market characteristics, driving to work may not make much a difference in the expected number of Starbucks stores (@tbl-glm-estimates).
+
+As we would expect, region was a strong predictor in the amount of Starbucks stores. Counties in the Northeast were expected to have a much lower rate of Starbucks than the Midwest (~33% fewer Starbucks per 1,000 people). Counties in the South were also expected to be slightly lower than the Midwest. This could be due to the large number of Battleground counties in the South with those "middle statistics" instead of a typical Starbucks profile. **Our strongest predictor of the model by far was counties in the West were expected to have ~72% more Starbucks per 1,000 people than the Midwest** (@tbl-glm-estimates).
+
+Surprisingly, Starbucks was more likely to appear in areas with Dunkin' stores. We actually expect 1.7% more Starbucks per 1,000 people, for the log of each additional Dunkin store plus one (@tbl-glm-estimates).
+
+In summary, these confirm the result of my earlier market analysis but show that higher education may be a larger predictor of Starbucks stores then I'd thought. Also, while the South has a lot of Battleground states, a massive predictor in the number of Starbucks stores was the West, so the West seems to be the best opportunity for expansion.
+
+To identify underserved markets, I looked at the largest residuals (difference between actual and predicted number of stores) and identified counties where Starbucks is more underrepresented than we'd expect. **I found that most underserved counties were in the West, indicating that this is the best place for future expansion** (@fig-find-underserved-markets). The underserved counties tended to have major cities like Detroit, San Francisco, and Atlanta. While the South only made up one underserved market, if Starbucks wanted to expand there, DeKalb County in Georgia (outside of Atlanta) could be a market to consider (@fig-find-underserved-markets).
+    
+```{r}
+#| label: fig-find-underserved-markets
+#| fig-cap: "Bar plot of underserved markets for Starbucks based on the largest residuals where expected number of Starbucks by the model per 1,000 people > actual number of Starbucks per 1,000 people"
+fitted_values <- fitted(starbucks_mod)
+pearson_residuals <- residuals(starbucks_mod, type = "pearson")
+
+estimates <- estimates |>
+  mutate(
+    fitted = fitted(starbucks_mod),
+    resid_pearson = residuals(starbucks_mod, type = "pearson"),
+    resid_raw = residuals(starbucks_mod, type = "response")
+  )
+
+estimates |>
+  arrange(resid_raw) |>
+  slice_head(n = 10) |>
+  mutate(
+    county_state = paste(county, abb, sep = ", "),
+    order_value = resid_raw 
+  ) |>
+  group_by(geoid, county_state) |>
+  summarize(
+    expected = round((-1*(resid_raw) + n_starbucks), 2),
+    actual = n_starbucks,
+    resid = resid_raw,
+    order_value = order_value
+  ) |>
+  pivot_longer(
+    cols = c(expected, actual),
+    names_to = "model_prediction",
+    values_to = "num_stores"
+  ) |>
+  mutate(
+    resid = if_else(model_prediction == "actual", NA, resid),
+    model_prediction = if_else(model_prediction == "actual", "Actual", "Predicted")
+  ) |>
+  ggplot(aes(x = num_stores, y = reorder(county_state, -order_value), fill = model_prediction)) +
+  geom_col(position = "identity", width = 0.6) +
+  scale_fill_manual(
+    values = c(
+      "Actual" = "dark green",
+      "Predicted" = alpha("darkgreen", 0.4)
+    )
+  ) +
+  geom_text(
+    aes(label = round(resid, 0)),
+    hjust = -0.35,            # push label slightly to the right of bar
+    size = 3.3,
+    color = "#333333"
+  ) +
+  labs(
+    title = "Top 10 underserved markets for Starbucks",
+    x = "Number of stores",
+    y = "",
+    fill = ""
+  ) +
+  scale_x_continuous(limits = c(0, 840)) +
+  theme(
+    legend.position = "top"
+  ) +
+  theme(
+    legend.position = "top",
+    plot.background = element_rect(fill = "#F9F7EE", color = NA),
+    panel.grid.major = element_line(color = "#F0EDE8"),
+    plot.title = element_text(color = "#533434", face = "bold", hjust = 0.5, margin = margin(t = 8, b = 6)),
+    plot.margin = margin(t = 30, r = 70, b = 30, l = 30),
+    axis.text = element_text(face = "bold", size = 10, margin = margin(color = "#030303"))
+  )
+```
+
+## Discussion
+
+### Conclusion
+
+All in all, my analysis shows that the West is Starbucks’ strongest expansion opportunity. In line with the "Back to Basics" strategy, the West is where the brand originated and is a stronghold for Starbucks stores with great markets for new stores. The South is not as strong of an expansion opportunity, but could be considered because of the high rate of battleground markets. Competition from Dunkin' shouldn't deter expansion. The number of Dunkin' stores was not a strong predictor and was actually slightly positive indicating that markets with coffee lovers are great for both brands. Higher education is a strong predictor of Starbucks stores and should be considered when picking a new market.
+
+### Limitations
+There are some limitations to my analysis. Since my work is based off of observational data, we cannot claim causation, ie. that a predictor ***causes*** Starbucks to dominate. Just because a market fits the profile of a "Starbucks county" does not mean that Starbucks will definitely dominate that market. However, we can claim relationships, so that the number of Starbucks is associated with a particular predictor. 
+
+Also, since the data is a few years old, it may not reflect recent store closures that resulted from the "Back to Basics" strategy or up-to date market characteristics. 
+
+Another is that my calculation of market dominance does not consider the sales of stores in the area, instead it considers the larger market share of Starbucks in a particular county. This means that Starbucks could potentially dominate a market by number of locations, yet be performing worse then their competitors. 
+
+So potential future research should incorporate Starbucks stores sales into my generalized linear model. The success of stores will be a key indicator in understanding which markets are best to expand into in combination with my work on market dominance.

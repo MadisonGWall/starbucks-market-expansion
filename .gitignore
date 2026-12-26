@@ -1,0 +1,19 @@
+# Google geocoding results: not redistributable under Google Maps Platform terms
+data/private/
+
+# Credentials
+.Renviron
+.env
+
+# R / RStudio / Quarto
+.Rproj.user/
+.Rhistory
+.RData
+Rplots.pdf
+/.quarto/
+report/.quarto/
+report/*.html
+report/*_files/
+report/*_cache/
+
+.DS_Store

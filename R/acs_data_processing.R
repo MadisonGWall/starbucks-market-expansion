@@ -1,7 +1,13 @@
 library(tidyverse)
 library(tidycensus)
+library(sf)
 
-# Data from American Community Survey in 2022
+# Data from the 2022 American Community Survey (5-year estimates).
+# Requires a free Census API key, stored once with:
+#   tidycensus::census_api_key("YOUR_KEY", install = TRUE)
+
+# Contiguous states only (DC is not in state.abb)
+state.abb_filtered <- state.abb[!state.abb %in% c("AK", "HI")]
 
 # Get census counties---------------------------------------------------------
 counties <- get_acs(
@@ -13,7 +19,7 @@ counties <- get_acs(
 ) |>
   select(GEOID, geometry)
 
-saveRDS(counties, "counties_2022.rds")
+saveRDS(counties, here::here("data", "processed", "counties_2022.rds"))
 
 # Adults in working age (18 to 66 - retirement age)--------------------------
 age <- get_acs(
@@ -52,7 +58,7 @@ age <- get_acs(
       female_60_61 + female_62_64 + male_65_66 + female_65_66
   ) |>
   select(GEOID, NAME, age_18_29, age_30_44, age_45_66)
-saveRDS(age, "age_2022.rds")
+saveRDS(age, here::here("data", "processed", "age_2022.rds"))
 
 # Median household income 2022 census ---------------------------------------
 median_income <- get_acs(
@@ -65,7 +71,7 @@ median_income <- get_acs(
     median_hh = estimate
   ) |>
   select(-variable, -moe)
-saveRDS(median_income, "median_hh_2022.rds")
+saveRDS(median_income, here::here("data", "processed", "median_hh_2022.rds"))
 
 # Total population 2022 census ---------------------------------------------
 total_pop <- get_acs(
@@ -78,7 +84,7 @@ total_pop <- get_acs(
     total_pop = estimate
   ) |>
   select(-variable, -moe)
-saveRDS(total_pop, "total_pop_2022.rds")
+saveRDS(total_pop, here::here("data", "processed", "total_pop_2022.rds"))
 
 # Higher education ----------------------------------------------------------
 higher_ed <- get_acs(
@@ -105,7 +111,7 @@ higher_ed <- get_acs(
   select(GEOID, NAME, total_higher_ed, no_higher_ed, total_pop_over_25, per_higher_ed, 
          per_no_higher_ed)
 higher_ed
-saveRDS(higher_ed, "higher_ed_2022.rds")
+saveRDS(higher_ed, here::here("data", "processed", "higher_ed_2022.rds"))
 
 # Family households ----------------------------------------------------------
 family_households <- get_acs(
@@ -130,7 +136,7 @@ family_households <- get_acs(
   ) |>
   select(GEOID, NAME, total_households, total_married_couple_kids, total_married_couple_no_kids, 
          total_single_kids, total_single_no_kids, per_parents, per_not_parents)
-saveRDS(family_households, "family_households_2022.rds")
+saveRDS(family_households, here::here("data", "processed", "family_households_2022.rds"))
 
 # Transport -------------------------------------------------------------------
 transport <- get_acs(
@@ -150,7 +156,7 @@ transport <- get_acs(
     per_public_transit = round(total_public_transport/total_transport, 2)
   ) |>
   select(GEOID, NAME, per_drive, per_public_transit) # out of all commuters to work
-saveRDS(transport, "transport_2022.rds")
+saveRDS(transport, here::here("data", "processed", "transport_2022.rds"))
 
 # Land area & population density ----------------------------------------------
 # By default ALAND is in square meters so divide by 2589988 to get square miles
@@ -174,4 +180,4 @@ land_area <- get_acs(
   st_drop_geometry() |>
   select(GEOID, total_pop, land_area_sq_mi, pop_density) |>
   as_tibble()
-saveRDS(land_area, "land_area_2022.rds")
+saveRDS(land_area, here::here("data", "processed", "land_area_2022.rds"))

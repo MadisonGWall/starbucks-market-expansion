@@ -1,0 +1,128 @@
+/*-- scss:defaults --*/
+$body-bg: #F9F7EE !default;
+$text-color: #533434;
+$toc-color: #8A4658;
+
+/*-- scss:rules --*/
+html, body {
+  background-color: #F9F7EE !important;
+  color: $text-color !important;
+}
+
+.page {
+  background-color: transparent !important;
+}
+
+.page-container,
+.quarto-container,
+#quarto-content,
+.quarto-layout-row,
+.quarto-layout-row > *,
+.page-columns,
+.content,
+.main-content {
+  background-color: transparent !important;
+}
+
+.sidebar nav .sidebar-item.active {
+  border-left: 3px solid $toc-color !important;
+}
+
+.sidebar nav .sidebar-item.active > .sidebar-link {
+  border-left: 3px solid $toc-color !important;
+  color: $toc-color !important;
+  font-weight: 800 !important;
+}
+
+.sidebar nav .sidebar-link:hover {
+  color: lighten($toc-color, 10%) !important;
+}
+
+.sidebar nav .sidebar-link {
+  color: $text-color !important;
+  border-left: none !important;
+}
+
+.anchorjs-link {
+  color: $toc-color !important;        /* default state */
+}
+
+.anchorjs-link:hover {
+  color: lighten($toc-color, 10%) !important;
+}
+
+/* Bold while CLICKING or focused */
+.sidebar nav .sidebar-link:active,
+.sidebar nav .sidebar-link:focus {
+  font-weight: 800 !important;
+  color: $toc-color !important;
+}
+
+#quarto-title-block {
+  margin-top: 2rem !important;   /* adjust to taste */
+}
+
+a.quarto-xref,
+.quarto-xref,
+.citation a,
+.footnote-ref,
+.footnote-back,
+a[href^="#fig-"],
+a[href^="#tbl-"],
+a[href^="#sec-"],
+a[href^="#fn"],
+a[href^="#fnref"] {
+  color: $toc-color !important;
+  text-decoration: none;
+  font-weight: 600; /* optional: makes them stand out */
+}
+
+a.quarto-xref:visited,
+.citation a:visited,
+.footnote-ref:visited,
+.footnote-back:visited,
+a[href^="#fig-"]:visited,
+a[href^="#tbl-"]:visited,
+a[href^="#sec-"]:visited,
+a[href^="#fn"]:visited,
+a[href^="#fnref"]:visited {
+  color: darken($toc-color, 15%) !important; /* slightly darker plum */
+}
+
+a.quarto-xref:hover,
+.citation a:hover,
+.footnote-ref:hover,
+.footnote-back:hover,
+a[href^="#fig-"]:hover,
+a[href^="#tbl-"]:hover,
+a[href^="#sec-"]:hover,
+a[href^="#fn"]:hover,
+a[href^="#fnref"]:hover {
+  color: lighten($toc-color, 10%) !important;
+  text-decoration: underline;
+}
+
+
+#refs a {
+  color: $toc-color !important;          /* plum for normal state */
+  text-decoration: none;
+  font-weight: 600;                    /* optional */
+}
+
+#refs a:visited {
+  color: darken($toc-color, 15%) !important;
+}
+
+#refs a:hover {
+  color: lighten($toc-color, 10%) !important;
+  text-decoration: underline;
+}
+
+code,
+code.sourceCode,
+span.sourceCode,
+:not(pre) > code {
+  color: $toc-color !important;     /* plum */
+  background: transparent !important;  /* optional: removes gray box */
+  font-weight: 600;               /* optional: makes it pop more */
+}
